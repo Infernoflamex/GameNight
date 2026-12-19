@@ -3,6 +3,7 @@
    GAME NIGHT — app logic
    Data lives in Firebase Realtime Database under /gamenight:
      { players:[], customs:[], feed:[], gameImages:{} }
+   The Undercover tab keeps its live room apart, under /undercover (see the UNDERCOVER section).
    Player objects may also carry `pw` ({s,h} PBKDF2 hash) and `wishes` ({gameId:1|2|3}).
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -320,6 +321,8 @@ function initFirebase(){
       onData();
       setSync("ok","En ligne");
     },err=>{console.error("Firebase read error:",err);setSync("err","Erreur Firebase");});
+    ucRef=rootRef.child("undercover");
+    ucRef.child("room").on("value",s=>ucOnRoom(s.val()),err=>console.error("Undercover read error:",err));
   }catch(e){console.error("Firebase init error:",e);setSync("err","Erreur");rAll();}
 }
 function onData(){
@@ -652,12 +655,13 @@ function rpp(cid,list){
 }
 
 // ── NAV ──────────────────────────────────────────────────────────────────────
-const TABS=["accueil","classement","jeux","envies","historique","stats","joueurs"];
+const TABS=["accueil","classement","jeux","envies","historique","stats","joueurs","undercover"];
 let curTab="accueil";
 function go(id){
   if(!TABS.includes(id))id="accueil";
   if(curTab==="envies"&&id!=="envies"&&envNew.size){envNew.clear();pageVer.envies=-1;} // tags last one visit
   if(id==="envies"&&markEnviesSeen())pageVer.envies=-1;
+  if(curTab==="undercover"&&id!=="undercover"){$("pg-undercover").innerHTML="";ucOpen=false;pageVer.undercover=-1;} // stops any clip still playing
   curTab=id;
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.id==="pg-"+id));
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.dataset.tab===id));
@@ -671,7 +675,7 @@ let dataVer=0;const pageVer={};
 function render(id,force){
   if(!force&&pageVer[id]===dataVer)return false;
   pageVer[id]=dataVer;
-  ({accueil:rAccueil,classement:rClass,jeux:rJeux,envies:rEnvies,historique:rHisto,stats:rStats,joueurs:rJoueurs})[id]?.();
+  ({accueil:rAccueil,classement:rClass,jeux:rJeux,envies:rEnvies,historique:rHisto,stats:rStats,joueurs:rJoueurs,undercover:rUndercover})[id]?.();
   return true;
 }
 function rAll(){dataVer++;syncImageCss();render(curTab,true);bgaRefreshLinks();}
@@ -2205,6 +2209,131 @@ function bgaImport(){
   const n=rows.length;
   // One multi-path write: all the games and matches land together, or none do
   dbw(()=>dbRef.update(writes),[`${n} partie${n>1?"s":""} importée${n>1?"s":""} depuis BGA !`,"trophy"]);
+}
+
+// ── UNDERCOVER ───────────────────────────────────────────────────────────────
+// One shared room: undercover/room is public, undercover/hands/<uid> holds each player's card, which the
+// database rules only let its owner read until the reveal. Card themes and round rules are in undercover.js.
+const UC_STALE=6*3600e3; // a room nobody touched for 6 h counts as empty
+let ucRef=null,ucRoom={},ucHands={},ucSig="",ucOpen=false;
+function ucLive(r){const p=Object.values(r?.players||{});return p.length&&Date.now()-Math.max(r.round||0,...p.map(x=>x.t||0))<UC_STALE?r:{};}
+const ucUid=()=>authUser?.uid;
+const ucPlayer=uid=>players.find(p=>p.uid===uid);
+const ucName=uid=>ucPlayer(uid)?.name||"Admin";
+const ucTheme=id=>UC_THEMES.find(t=>t.id===id);
+const ucVoters=()=>arr(ucRoom.order).filter(u=>ucRoom.players?.[u]); // whoever left is not waited for
+function ucOnRoom(v){
+  ucRoom=ucLive(v);
+  const w=ucVoters();
+  if(ucRoom.phase==="play"&&ucRoom.players[ucUid()]&&w.length&&w.every(u=>ucRoom.votes?.[u]))ucEnd().catch(console.error);
+  pageVer.undercover=-1;if(curTab==="undercover")render("undercover");
+}
+// Loads my card, or everyone's once revealed
+function ucLoad(){
+  const u=ucUid(),fin=ucRoom.phase==="fin",sig=[ucRoom.round,fin,u].join();
+  if(sig===ucSig)return;
+  ucSig=sig;ucHands={};ucOpen=false;
+  if(!ucRoom.round||(!fin&&!u))return;
+  ucRef.child(fin?"hands":"hands/"+u).once("value").then(s=>{
+    if(sig!==ucSig)return;
+    ucHands=fin?s.val()||{}:{[u]:s.val()};
+    if(curTab==="undercover")rUndercover();
+  }).catch(e=>{console.error(e);if(sig===ucSig)ucSig="";});
+}
+function ucJoin(){
+  requireLogin("Connecte-toi pour jouer à Undercover.",()=>{
+    const u=ucUid();
+    dbw(()=>ucRef.child("room").transaction(v=>{
+      const r=ucLive(v);
+      return{...r,players:{...r.players,[u]:{s:r.players?.[u]?.s||0,t:Date.now()}}};
+    }));
+  });
+}
+function ucQuit(uid){dbw(()=>ucRef.child("room/players/"+uid).remove());}
+function ucSetTheme(v){dbw(()=>ucRef.child("room/theme").set(v));}
+function ucSetMode(v){dbw(()=>ucRef.child("room/mode").set(v));}
+function ucStart(){
+  const r=ucRoom,ids=Object.keys(r.players||{}),mode=r.mode||"1",t=ucTheme(r.theme)||pick(UC_THEMES.filter(x=>x.kind==="img"));
+  if(ids.length<ucMin(mode,t))return;
+  const w={"room/phase":"play","room/round":Date.now(),"room/cur":t.id,"room/order":ucShuffle(ids),"room/votes":null,hands:ucDeal(ids,t,mode)};
+  if(r.phase==="fin"){const{pts}=ucVerdict(ucHands,r.votes);ids.forEach(u=>{w[`room/players/${u}/s`]=(r.players[u].s||0)+(pts[u]||0);});}
+  dbw(()=>ucRef.update(w)); // one write: the cards and the new round land together
+}
+function ucVote(uid){dbw(()=>ucRef.child("room/votes/"+ucUid()).set(uid));}
+// Not applied locally first: the other cards only become readable once the server has the new phase
+function ucEnd(){return ucRef.child("room/phase").transaction(p=>p==="play"?"fin":undefined,undefined,false);}
+async function ucReveal(){if(await askConfirm("Révéler toutes les cartes sans attendre les derniers votes ?","Révéler"))dbw(ucEnd);}
+function ucFlip(){ucOpen=!ucOpen;rUndercover();}
+
+function ucFace(t,name){
+  if(!name)return`<div class="uc-face muted">Chargement…</div>`;
+  const k=t?.groups.find(g=>Object.hasOwn(g,name))?.[name];
+  let m="";
+  if(k){
+    const src=esc(t.src(k,t.start)),[by,url]=t.credit(k);
+    m=(t.kind==="yt"?`<iframe src="${src}" title="${esc(name)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`
+      :t.kind==="video"?`<video src="${src}" autoplay loop muted playsinline controls></video>`
+      :`<img src="${src}" alt="" onerror="this.remove()">`)
+      +`<div class="uc-by">${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(by)}</a>`:esc(by)}</div>`;
+  }
+  return`<div class="uc-face"><b class="uc-name">${esc(name)}</b>${m}</div>`;
+}
+function ucVerdictText(v){
+  const who=v.caught&&ucName(v.caught),s=v.impostors.length>1;
+  if(v.all)return"Tout le monde était imposteur ! "+(who?`${who} s'est fait griller.`:"Personne ne s'est fait griller.");
+  if(!v.voted)return"Pas de vote, pas de points !";
+  if(v.civilsWin)return`Les civils gagnent ! ${who} était bien dans le coup.`;
+  return(s?"Les imposteurs gagnent ! ":"L'imposteur gagne ! ")+(who?`${who} n'y était pour rien.`:"Égalité dans les votes.");
+}
+// Each block is only redrawn when its own content changed, so a vote never restarts the clip being watched
+function ucPut(id,html){const el=$(id);if(el.ucHtml!==html){el.ucHtml=html;el.innerHTML=html;}}
+function rUndercover(){
+  if(!loaded)return;
+  ucLoad();
+  const r=ucRoom,u=ucUid(),ids=Object.keys(r.players||{}),order=arr(r.order),votes=r.votes||{},cur=ucTheme(r.cur),mode=r.mode||"1",modeInfo=UC_MODES.find(m=>m[0]===mode)||UC_MODES[0];
+  const inRoom=!!(u&&r.players?.[u]),play=r.phase==="play",fin=r.phase==="fin",dealt=play&&order.includes(u);
+  const you=id=>id===u?`<span class="pcard-me">TOI</span>`:"";
+  if(!$("uc-head"))$("pg-undercover").innerHTML=`<div id="uc-head"></div><div id="uc-duo"><div id="uc-card"></div><div id="uc-main"></div></div><div id="uc-room"></div>`;
+  ucPut("uc-head",`<div class="page-head"><h2 class="ptitle">${ic("tophat",32)}Undercover</h2>
+    ${inRoom?`<button class="btn ghost" onclick="ucQuit('${u}')">${ic("logout",16)}Quitter</button>`:`<button class="btn ok" onclick="ucJoin()">${ic("plus",16)}Rejoindre</button>`}</div>
+    <p class="lead">Tout le monde reçoit la même carte, sauf l'imposteur… et personne ne sait s'il l'est ! Chacun donne un indice à voix haute, puis on vote.</p>`);
+  $("uc-duo").className=dealt?"grid2":"";
+  ucPut("uc-card",!dealt?"":`<div class="uc-mine box y">${ucOpen?ucFace(cur,ucHands[u])+`<button class="btn ghost sm" onclick="ucFlip()">${ic("lock",16)}Cacher ma carte</button>`
+    :`<button class="uc-back" onclick="ucFlip()">${ic("question",64)}<b>Touche pour voir ta carte</b><span class="muted">Garde-la pour toi !</span></button>`}</div>`);
+
+  let main="";
+  if(play){
+    const w=ucVoters(),n=w.filter(id=>votes[id]).length,clip=cur&&cur.kind!=="img";
+    main=`<div class="box"><div class="box-h"><h3>Qui est l'imposteur ?</h3></div><div class="pad">
+      <div class="row" style="margin-bottom:.8rem"><span class="tag on">${esc(cur?.name||"?")}</span><span class="tag">${clip?"1 imposteur":mode==="hasard"?"Imposteurs : mystère":modeInfo[1]}</span></div>
+      ${clip?"":`<p class="dim" style="margin-bottom:.8rem">${modeInfo[2]}</p>`}
+      ${dealt?"":`<p class="dim" style="margin-bottom:.8rem">Manche en cours : ${inRoom?"tu joues à la prochaine.":"rejoins-nous pour la prochaine !"}</p>`}
+      <div class="uc-votes">${order.map((id,i)=>`<button class="pick${votes[u]===id?" on":""}" style="--lc:var(--pink)" aria-pressed="${votes[u]===id}" ${dealt&&inRoom&&id!==u?`onclick="ucVote('${id}')"`:"disabled"}>
+        <span class="rk-num">${i+1}</span>${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}</span>${votes[id]?`<span class="tag on">${ic("check",16)}a voté</span>`:""}</button>`).join("")}</div>
+      <div class="hint">Les numéros donnent l'ordre de parole. Touche un nom pour voter : tu peux changer d'avis jusqu'au dernier vote.</div>
+      <div class="row" style="margin-top:.8rem"><b class="num">${n}/${w.length}</b><span class="muted grow">votes</span>${inRoom?`<button class="btn ghost sm" onclick="ucReveal()">Révéler maintenant</button>`:""}</div></div></div>`;
+  }
+  const v=fin&&Object.keys(ucHands).length?ucVerdict(ucHands,votes):null;
+  if(fin)main=!v?`<div class="empty box">${ic("tophat",32)}Révélation…</div>`:`<div class="uc-verdict box ${v.civilsWin?"g":"r"}">${esc(ucVerdictText(v))}</div>
+    <div class="uc-res">${[...new Set(order.map(id=>ucHands[id]))].map(c=>{
+      const who=order.filter(id=>ucHands[id]===c),imp=v.impostors.includes(who[0]);
+      return{imp,h:`<div class="box pad ${imp?"r":"g"}"><span class="tag${imp?" warn":" on"}">${imp?"Imposteur"+(who.length>1?"s":""):"Civils"}</span>${ucFace(cur,c)}
+        ${who.map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}<span class="sub"> · ${v.count[id]||0} vote${v.count[id]>1?"s":""}</span></span><b class="num" style="color:var(--${v.pts[id]?"lime":"text3"})">+${v.pts[id]}</b></div>`).join("")}</div>`};
+    }).sort((a,b)=>a.imp-b.imp).map(x=>x.h).join("")}</div>`;
+  ucPut("uc-main",main);
+
+  if(play){ucPut("uc-room","");return;}
+  const total=id=>(r.players[id].s||0)+(v?.pts[id]||0),sel=ucTheme(r.theme),min=ucMin(mode,sel),miss=min-ids.length;
+  const tile=t=>`<button class="who${(sel?.id||"")===t.id?" on":""}" aria-pressed="${(sel?.id||"")===t.id}" onclick="ucSetTheme('${t.id}')">${ic(t.icon,32)}<span>${esc(t.name)}</span></button>`;
+  ucPut("uc-room",`<div class="box mb"><div class="box-h"><h3>Dans la partie (${ids.length})</h3></div><div class="list">
+    ${ids.sort((a,b)=>total(b)-total(a)||r.players[a].t-r.players[b].t).map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell nm">${esc(ucName(id))}${you(id)}</span><b class="num">${total(id)} pt${total(id)>1?"s":""}</b>
+      ${inRoom&&id!==u?`<button class="ibtn" onclick="ucQuit('${id}')" title="Retirer de la partie" aria-label="Retirer ${esc(ucName(id))} de la partie">${ic("cross",16)}</button>`:""}</div>`).join("")
+      ||`<div class="empty">${ic("tophat",32)}Personne pour l'instant. Lance le mouvement !</div>`}</div></div>
+    ${!inRoom?"":`<div class="box pad">
+      <div class="flabel">Thème en images</div><div class="who-grid">${tile({id:"",name:"Au hasard",icon:"dice"})}${UC_THEMES.filter(t=>t.kind==="img").map(tile).join("")}</div>
+      <div class="flabel">Thème en clips</div><div class="who-grid">${UC_THEMES.filter(t=>t.kind!=="img").map(tile).join("")}</div>
+      <div class="flabel">Mode</div>${sel&&sel.kind!=="img"?`<p class="dim">Avec les clips, une seule personne a un clip différent.</p>`:seg(UC_MODES.map(m=>m.slice(0,2)),mode,"ucSetMode")+`<div class="hint">${modeInfo[2]}</div>`}
+      <div class="mfoot"><button class="btn ok" onclick="ucStart()" ${miss>0||(fin&&!v)?"disabled":""}>${ic("dice",16)}${miss>0?`Encore ${miss} joueur${miss>1?"s":""}`:fin?"Manche suivante":"Lancer la partie"}</button></div></div>`}`);
 }
 
 // ── BOOT ─────────────────────────────────────────────────────────────────────

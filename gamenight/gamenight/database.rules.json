@@ -34,6 +34,23 @@
         }
       }
     },
+    "undercover": {
+      "room": {
+        ".read": true,
+        ".write": "auth != null && (root.child('gamenight_uids').child(auth.uid).exists() || root.child('gamenight_admins').child(auth.uid).val() === true)",
+        "votes": {
+          "$uid": { ".validate": "newData.isString() && (auth.uid === $uid || newData.val() === data.val())" }
+        }
+      },
+      "hands": {
+        ".read": "root.child('undercover/room/phase').val() === 'fin'",
+        ".write": "auth != null && (root.child('gamenight_uids').child(auth.uid).exists() || root.child('gamenight_admins').child(auth.uid).val() === true)",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().length <= 100"
+        }
+      }
+    },
     "gamenight_uids": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
