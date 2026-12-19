@@ -566,3 +566,23 @@ body.calm *{animation:none!important}
 #pal-pick .hint{margin-top:.6rem}
 .pal-c{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;color:var(--text2)}
 .pal-c input[type=color]{width:42px;height:30px;padding:0;border:0;background:none;cursor:pointer;box-shadow:0 0 0 2px var(--frame)}
+
+/* ── UNDERCOVER ────────────────────────────────────────────────────────────── */
+.uc-mine{padding:1rem;text-align:center;margin-bottom:1.5rem}
+.uc-mine .btn{margin-top:.9rem}
+.uc-back{width:100%;min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9rem;border:0;cursor:pointer;
+  background:repeating-conic-gradient(var(--bg2) 0 25%,var(--bg3) 0 50%) 0 0/24px 24px}
+.uc-back:hover{color:var(--yellow)}
+.uc-back b,.uc-back span{background:var(--bg2);padding:.3rem .6rem}
+.uc-face{display:flex;flex-direction:column;align-items:center;gap:.7rem;margin:.6rem 0;text-align:center}
+.uc-face img,.uc-face video{max-width:100%;height:min(48vh,360px);object-fit:contain}
+.uc-face video{height:auto}
+.uc-face iframe{width:100%;aspect-ratio:16/9;border:0}
+.uc-name{font:var(--dw) calc(.9rem*var(--dz))/1.4 var(--disp);color:var(--yellow)}
+.uc-by{font-size:.8rem;color:var(--text3)}
+.uc-by a{color:inherit}
+.uc-votes{display:flex;flex-direction:column;gap:5px}
+.uc-votes .pick:disabled{cursor:default}
+.uc-votes .pick.on{background:var(--bg4)}
+.uc-verdict{padding:1rem 1.1rem;margin-bottom:1.5rem;text-align:center;font:var(--dw) calc(.8rem*var(--dz))/1.6 var(--disp)}
+.uc-res{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:1.4rem;margin-bottom:1.8rem}
