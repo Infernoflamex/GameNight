@@ -5,8 +5,8 @@
 :root{
   --bg:#1a1c2c;--bg2:#222640;--bg3:#2b3152;--bg4:#3a4470;
   --frame:#0c0d18;
-  --text:#f4f4f4;--text2:#b3c4d2;--text3:#7387a8;
-  --yellow:#ffcd75;--orange:#ef7d57;--red:#b13e53;--plum:#5d275d;--pink:#e46a7e;
+  --text:#f4f4f4;--text2:#b3c4d2;--text3:#8c9db8;
+  --yellow:#ffcd75;--orange:#ef7d57;--red:#b13e53;--plum:#5d275d;--pink:#e7798b;
   --lime:#a7f070;--green:#38b764;--teal:#257179;--navy:#29366f;
   --blue:#3b5dc9;--sky:#41a6f6;--cyan:#73eff7;
   --wood:#7a4841;--tan:#c98a5b;--skin:#f2c4a0;
@@ -24,7 +24,7 @@
 :root[data-theme="sunset"]{
   --bg:#26172a;--bg2:#321d38;--bg3:#432949;--bg4:#5f3a60;
   --frame:#130a16;
-  --text:#fff4e8;--text2:#efcdbb;--text3:#b3879c;
+  --text:#fff4e8;--text2:#efcdbb;--text3:#b88fa3;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{font-size:16px;-webkit-text-size-adjust:100%}
@@ -127,7 +127,7 @@ a{color:var(--cyan)}
 .tab:hover .pxi{opacity:.9;filter:none}
 .tab.on{color:var(--yellow);background:var(--bg2);box-shadow:inset 0 var(--px) 0 0 var(--yellow)}
 .tab.on .pxi{opacity:1;filter:none}
-.tab .new{font:600 .62rem var(--ui);background:var(--orange);color:var(--bg);padding:.1rem .3rem;letter-spacing:.05em}
+.tab .new{font:600 .7rem var(--ui);background:var(--orange);color:var(--bg);padding:.1rem .3rem;letter-spacing:.05em}
 
 /* ── LAYOUT ───────────────────────────────────────────────────────────────── */
 #cnt{max-width:1100px;margin:0 auto;padding:1.5rem 1rem 3rem}
@@ -577,6 +577,10 @@ body.calm *{animation:none!important}
 .uc-face{display:flex;flex-direction:column;align-items:center;gap:.7rem;margin:.6rem 0;text-align:center}
 .uc-face img,.uc-face video{max-width:100%;height:min(48vh,360px);object-fit:contain}
 .uc-face video{height:auto}
+.uc-face img.sm{height:192px}
+.uc-face img.px{height:192px;image-rendering:pixelated}
+.uc-face img.logo{height:240px;padding:1rem;background:#fff}
+.uc-mine input{margin-top:.8rem}
 .uc-face iframe{width:100%;aspect-ratio:16/9;border:0}
 .uc-name{font:var(--dw) calc(.9rem*var(--dz))/1.4 var(--disp);color:var(--yellow)}
 .uc-by{font-size:.8rem;color:var(--text3)}
@@ -586,3 +590,4 @@ body.calm *{animation:none!important}
 .uc-votes .pick.on{background:var(--bg4)}
 .uc-verdict{padding:1rem 1.1rem;margin-bottom:1.5rem;text-align:center;font:var(--dw) calc(.8rem*var(--dz))/1.6 var(--disp)}
 .uc-res{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:1.4rem;margin-bottom:1.8rem}
+.uc-res .avs{max-width:50%;justify-content:flex-end}
