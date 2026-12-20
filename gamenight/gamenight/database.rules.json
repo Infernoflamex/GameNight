@@ -47,7 +47,7 @@
         ".write": "auth != null && (root.child('gamenight_uids').child(auth.uid).exists() || root.child('gamenight_admins').child(auth.uid).val() === true)",
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".validate": "newData.isString() && newData.val().length <= 100"
+          ".validate": "newData.isString() && newData.val().length <= 100 && newData.parent().parent().child('room/phase').val() !== 'fin'"
         }
       }
     },

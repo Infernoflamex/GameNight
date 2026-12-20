@@ -1847,11 +1847,11 @@ function compressAndCrop(file,shape,cb){const r=new FileReader();r.onload=e=>ope
 const PAL_VARS=["--bg","--bg2","--bg3","--bg4","--frame","--text","--text2","--text3","--yellow","--orange","--cyan"];
 const PALETTES={
   originale:{name:"Originale"},
-  ocean:{name:"Océan",c:["#0e1e2a","#132938","#1a3547","#285068","#060e15","#eef8fb","#a9cbd6","#7699a9","#5fe3cf","#ff8a6b","#8fd3ff"]},
-  foret:{name:"Forêt",c:["#13201a","#192a21","#21372b","#32503f","#08100b","#f1f6ea","#bcd0b4","#81a084","#d4e86a","#f0a35e","#8be0b0"]},
-  bonbon:{name:"Bonbon",c:["#22162e","#2c1c3b","#3a2650","#523673","#0f0816","#fdf2ff","#dcc2e8","#a68bbd","#ff9ad5","#ffb36b","#9ae6ff"]},
+  ocean:{name:"Océan",c:["#0e1e2a","#132938","#1a3547","#285068","#060e15","#eef8fb","#a9cbd6","#7e9fae","#5fe3cf","#ff8a6b","#8fd3ff"]},
+  foret:{name:"Forêt",c:["#13201a","#192a21","#21372b","#32503f","#08100b","#f1f6ea","#bcd0b4","#84a286","#d4e86a","#f0a35e","#8be0b0"]},
+  bonbon:{name:"Bonbon",c:["#22162e","#2c1c3b","#3a2650","#523673","#0f0816","#fdf2ff","#dcc2e8","#a78cbe","#ff9ad5","#ffb36b","#9ae6ff"]},
   braise:{name:"Braise",c:["#1f1414","#2a1a19","#382220","#55322c","#0e0807","#fff1e6","#e3c2ad","#ad8a78","#ffc04d","#ff7a52","#ffd9a0"]},
-  gameboy:{name:"Game Boy",c:["#0f2a12","#143417","#1c431f","#2f6130","#061407","#e3f8d2","#acd391","#7fa868","#b8d82a","#e0c040","#c8ec7a"]},
+  gameboy:{name:"Game Boy",c:["#0f2a12","#143417","#1c431f","#2f6130","#061407","#e3f8d2","#acd391","#89af74","#b8d82a","#e0c040","#c8ec7a"]},
   contraste:{name:"Contraste fort",c:["#0b0b0b","#141414","#1f1f1f","#3a3a3a","#000000","#ffffff","#e6e6e6","#b8b8b8","#ffe14d","#ffa04d","#6fe8ff"]},
   perso:{name:"Perso"},
 };
@@ -1876,7 +1876,7 @@ function palCustom(){const c=localSettings.palCustom||{};return{bg:isHex(c.bg)?c
 // "Perso": the background keeps the picked hue but its lightness is fixed dark; accents are lightened if needed
 function customColors(){
   const p=palCustom(),[h,s0]=hexHsl(p.bg),s=Math.min(s0,.5),ts=Math.min(s0,.25),bg=hslHex(h,s,.13);
-  return[bg,hslHex(h,s,.17),hslHex(h,s,.22),hslHex(h,s,.32),hslHex(h,s,.06),hslHex(h,ts,.96),hslHex(h,ts,.8),hslHex(h,Math.min(s0,.3),.62),
+  return[bg,hslHex(h,s,.17),hslHex(h,s,.22),hslHex(h,s,.32),hslHex(h,s,.06),hslHex(h,ts,.96),hslHex(h,ts,.8),readable(hslHex(h,Math.min(s0,.3),.62),hslHex(h,s,.22)),
     readable(p.accent,bg),readable("#ef7d57",bg),readable(p.accent2,bg)];
 }
 function palKey(){return PALETTES[localSettings.palette]?localSettings.palette:"originale";}
@@ -2215,24 +2215,22 @@ function bgaImport(){
 // One shared room: undercover/room is public, undercover/hands/<uid> holds each player's card, which the
 // database rules only let its owner read until the reveal. Card themes and round rules are in undercover.js.
 const UC_STALE=6*3600e3; // a room nobody touched for 6 h counts as empty
-let ucRef=null,ucRoom={},ucHands={},ucSig="",ucOpen=false;
+let ucRef=null,ucRoom={},ucHands={},ucSig="",ucOpen=false,ucCat=null,ucSuspects=null;
 function ucLive(r){const p=Object.values(r?.players||{});return p.length&&Date.now()-Math.max(r.round||0,...p.map(x=>x.t||0))<UC_STALE?r:{};}
 const ucUid=()=>authUser?.uid;
 const ucPlayer=uid=>players.find(p=>p.uid===uid);
 const ucName=uid=>ucPlayer(uid)?.name||"Admin";
 const ucTheme=id=>UC_THEMES.find(t=>t.id===id);
-const ucVoters=()=>arr(ucRoom.order).filter(u=>ucRoom.players?.[u]); // whoever left is not waited for
 function ucOnRoom(v){
   ucRoom=ucLive(v);
-  const w=ucVoters();
-  if(ucRoom.phase==="play"&&ucRoom.players[ucUid()]&&w.length&&w.every(u=>ucRoom.votes?.[u]))ucEnd().catch(console.error);
+  if(ucRoom.players?.[ucUid()]&&ucNext(ucRoom))ucRef.child("room").transaction(r=>(r&&ucNext(r))||undefined,undefined,false).catch(console.error);
   pageVer.undercover=-1;if(curTab==="undercover")render("undercover");
 }
 // Loads my card, or everyone's once revealed
 function ucLoad(){
   const u=ucUid(),fin=ucRoom.phase==="fin",sig=[ucRoom.round,fin,u].join();
   if(sig===ucSig)return;
-  ucSig=sig;ucHands={};ucOpen=false;
+  ucSig=sig;ucHands={};ucOpen=false;ucSuspects=null;
   if(!ucRoom.round||(!fin&&!u))return;
   ucRef.child(fin?"hands":"hands/"+u).once("value").then(s=>{
     if(sig!==ucSig)return;
@@ -2252,14 +2250,21 @@ function ucJoin(){
 function ucQuit(uid){dbw(()=>ucRef.child("room/players/"+uid).remove());}
 function ucSetTheme(v){dbw(()=>ucRef.child("room/theme").set(v));}
 function ucSetMode(v){dbw(()=>ucRef.child("room/mode").set(v));}
+function ucSetWhite(){dbw(()=>ucRef.child("room/white").set(!ucRoom.white));}
+function ucSetCat(v){ucCat=v;rUndercover();}
+function ucGuess(el){ucHands[ucUid()]="?"+el.value;dbw(()=>ucRef.child("hands/"+ucUid()).set("?"+el.value));} // saved as typed: the reveal can come any time
 function ucStart(){
-  const r=ucRoom,ids=Object.keys(r.players||{}),mode=r.mode||"1",t=ucTheme(r.theme)||pick(UC_THEMES.filter(x=>x.kind==="img"));
-  if(ids.length<ucMin(mode,t))return;
-  const w={"room/phase":"play","room/round":Date.now(),"room/cur":t.id,"room/order":ucShuffle(ids),"room/votes":null,hands:ucDeal(ids,t,mode)};
-  if(r.phase==="fin"){const{pts}=ucVerdict(ucHands,r.votes);ids.forEach(u=>{w[`room/players/${u}/s`]=(r.players[u].s||0)+(pts[u]||0);});}
+  const r=ucRoom,ids=Object.keys(r.players||{}),mode=r.mode||"1",t=ucTheme(r.theme)||pick(UC_THEMES.filter(x=>!ucClip(x)));
+  if(ids.length<ucMin(mode,t,r.white))return;
+  const hands=ucDeal(ids,t,mode,r.white);
+  const w={"room/phase":"play","room/round":Date.now(),"room/cur":t.id,"room/order":ucOrder(hands),"room/votes":null,"room/tie":null,"room/multi":(mode==="hasard"&&!ucClip(t))||null,hands};
+  if(r.phase==="fin"){const{pts}=ucVerdict(ucHands,r.votes,r.multi);ids.forEach(u=>{w[`room/players/${u}/s`]=(r.players[u].s||0)+(pts[u]||0);});}
   dbw(()=>ucRef.update(w)); // one write: the cards and the new round land together
 }
-function ucVote(uid){dbw(()=>ucRef.child("room/votes/"+ucUid()).set(uid));}
+function ucVote(v){dbw(()=>ucRef.child("room/votes/"+ucUid()).set(v));}
+// Several suspects: ticked here first, sent together by the button. Changing them takes the sent vote back, so the round waits.
+const ucTicked=()=>arr(ucRoom.order).filter(id=>(ucSuspects||ucPicks(ucRoom.votes?.[ucUid()])).includes(id));
+function ucTick(id){const t=ucTicked();ucSuspects=t.includes(id)?t.filter(x=>x!==id):[...t,id];if(ucRoom.votes?.[ucUid()])ucVote(null);rUndercover();}
 // Not applied locally first: the other cards only become readable once the server has the new phase
 function ucEnd(){return ucRef.child("room/phase").transaction(p=>p==="play"?"fin":undefined,undefined,false);}
 async function ucReveal(){if(await askConfirm("Révéler toutes les cartes sans attendre les derniers votes ?","Révéler"))dbw(ucEnd);}
@@ -2267,23 +2272,36 @@ function ucFlip(){ucOpen=!ucOpen;rUndercover();}
 
 function ucFace(t,name){
   if(!name)return`<div class="uc-face muted">Chargement…</div>`;
-  const k=t?.groups.find(g=>Object.hasOwn(g,name))?.[name];
+  if(ucIsWhite(name))return`<div class="uc-face"><b class="uc-name">Mr. White</b>${ic("question",64)}</div>`;
+  const k=t?.kind!=="mot"&&t?.groups.find(g=>Object.hasOwn(g,name))?.[name];
   let m="";
   if(k){
     const src=esc(t.src(k,t.start)),[by,url]=t.credit(k);
     m=(t.kind==="yt"?`<iframe src="${src}" title="${esc(name)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`
       :t.kind==="video"?`<video src="${src}" autoplay loop muted playsinline controls></video>`
-      :`<img src="${src}" alt="" onerror="this.remove()">`)
+      :`<img src="${src}" alt="" referrerpolicy="no-referrer"${t.size?` class="${t.size}"`:""} onerror="this.remove()">`)
       +`<div class="uc-by">${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(by)}</a>`:esc(by)}</div>`;
   }
   return`<div class="uc-face"><b class="uc-name">${esc(name)}</b>${m}</div>`;
 }
+// Pictures of the players who voted for someone
+function ucVotedFor(id){
+  const by=Object.keys(ucRoom.votes||{}).filter(u=>ucPicks(ucRoom.votes[u]).includes(id));
+  return by.length?`<span class="avs" role="img" aria-label="Votes de ${esc(by.map(ucName).join(", "))}">${by.map(u=>avatar(ucPlayer(u),22)).join("")}</span>`:"";
+}
 function ucVerdictText(v){
+  if(v.found&&v.voted){
+    const n=v.impostors.length,f=v.found.filter(u=>v.impostors.includes(u)).length,s=n>1?"s":"";
+    return(v.all?"Tout le monde était imposteur !"
+      :`Il y avait ${n} imposteur${s}`+(f===n?`, ${s?"tous démasqués":"démasqué"} !`:f?`, dont ${f} démasqué${f>1?"s":""}.`:`, passé${s} sous le radar !`))
+      +(v.white?` Mr. White ${v.guessed?"a deviné la carte !":v.found.includes(v.white)?"est démasqué.":"s'en sort bien."}`:"");
+  }
   const who=v.caught&&ucName(v.caught),s=v.impostors.length>1;
-  if(v.all)return"Tout le monde était imposteur ! "+(who?`${who} s'est fait griller.`:"Personne ne s'est fait griller.");
+  if(v.voted&&v.caught&&v.caught===v.white)return v.guessed?`${who} était Mr. White… et a deviné la carte. Victoire volée !`:`Mr. White est démasqué ! ${who} n'avait aucune carte.`;
+  if(v.all)return(v.white?"Que des imposteurs, et un Mr. White ! ":"Tout le monde était imposteur ! ")+(who?`${who} s'est fait griller.`:"Personne ne s'est fait griller.");
   if(!v.voted)return"Pas de vote, pas de points !";
   if(v.civilsWin)return`Les civils gagnent ! ${who} était bien dans le coup.`;
-  return(s?"Les imposteurs gagnent ! ":"L'imposteur gagne ! ")+(who?`${who} n'y était pour rien.`:"Égalité dans les votes.");
+  return(v.white?"Imposteurs et Mr. White gagnent ! ":s?"Les imposteurs gagnent ! ":"L'imposteur gagne ! ")+(who?`${who} n'y était pour rien.`:"Égalité dans les votes.");
 }
 // Each block is only redrawn when its own content changed, so a vote never restarts the clip being watched
 function ucPut(id,html){const el=$(id);if(el.ucHtml!==html){el.ucHtml=html;el.innerHTML=html;}}
@@ -2298,41 +2316,50 @@ function rUndercover(){
     ${inRoom?`<button class="btn ghost" onclick="ucQuit('${u}')">${ic("logout",16)}Quitter</button>`:`<button class="btn ok" onclick="ucJoin()">${ic("plus",16)}Rejoindre</button>`}</div>
     <p class="lead">Tout le monde reçoit la même carte, sauf l'imposteur… et personne ne sait s'il l'est ! Chacun donne un indice à voix haute, puis on vote.</p>`);
   $("uc-duo").className=dealt?"grid2":"";
-  ucPut("uc-card",!dealt?"":`<div class="uc-mine box y">${ucOpen?ucFace(cur,ucHands[u])+`<button class="btn ghost sm" onclick="ucFlip()">${ic("lock",16)}Cacher ma carte</button>`
+  const white=ucIsWhite(ucHands[u]);
+  ucPut("uc-card",!dealt?"":`<div class="uc-mine box y">${ucOpen?ucFace(cur,ucHands[u])+(!white?"":`<p class="dim">Tu n'as pas de carte ! Écoute les indices, bluffe, et devine la carte des autres.</p>
+    <input type="text" id="uc-guess" list="uc-names" maxlength="90" oninput="ucGuess(this)" placeholder="La carte, c'est…" aria-label="La carte que tu devines" autocomplete="off">
+    <datalist id="uc-names">${(cur?.groups||[]).flatMap(g=>Object.keys(g)).sort().map(n=>`<option value="${esc(n)}">`).join("")}</datalist>
+    <div class="hint">Écris ton idée avant le dernier vote : +3 points si c'est bon.</div>`)+`<button class="btn ghost sm" onclick="ucFlip()">${ic("lock",16)}Cacher ma carte</button>`
     :`<button class="uc-back" onclick="ucFlip()">${ic("question",64)}<b>Touche pour voir ta carte</b><span class="muted">Garde-la pour toi !</span></button>`}</div>`);
+
+  const gi=$("uc-guess");if(gi&&gi!==document.activeElement)gi.value=ucHands[u].slice(1);
 
   let main="";
   if(play){
-    const w=ucVoters(),n=w.filter(id=>votes[id]).length,clip=cur&&cur.kind!=="img";
-    main=`<div class="box"><div class="box-h"><h3>Qui est l'imposteur ?</h3></div><div class="pad">
-      <div class="row" style="margin-bottom:.8rem"><span class="tag on">${esc(cur?.name||"?")}</span><span class="tag">${clip?"1 imposteur":mode==="hasard"?"Imposteurs : mystère":modeInfo[1]}</span></div>
+    const w=ucVoters(r),n=w.filter(id=>ucVoted(r,id)).length,tie=r.tie&&arr(r.tie),clip=cur&&ucClip(cur),mine=r.multi?ucTicked():[votes[u]];
+    main=`<div class="box"><div class="box-h"><h3>${tie?"Égalité ! On revote":r.multi?"Qui sont les imposteurs ?":"Qui est l'imposteur ?"}</h3></div><div class="pad">
+      ${tie?`<p class="dim" style="margin-bottom:.8rem">Cette fois, choisis seulement entre ${new Intl.ListFormat("fr").format(tie.map(id=>`<b>${esc(ucName(id))}</b>`))}.</p>`:""}
+      <div class="row" style="margin-bottom:.8rem"><span class="tag on">${esc(cur?.name||"?")}</span><span class="tag">${clip?"1 imposteur":mode==="hasard"?"Imposteurs : mystère":modeInfo[1]}</span>${r.white?`<span class="tag">+ Mr. White</span>`:""}</div>
       ${clip?"":`<p class="dim" style="margin-bottom:.8rem">${modeInfo[2]}</p>`}
       ${dealt?"":`<p class="dim" style="margin-bottom:.8rem">Manche en cours : ${inRoom?"tu joues à la prochaine.":"rejoins-nous pour la prochaine !"}</p>`}
-      <div class="uc-votes">${order.map((id,i)=>`<button class="pick${votes[u]===id?" on":""}" style="--lc:var(--pink)" aria-pressed="${votes[u]===id}" ${dealt&&inRoom&&id!==u?`onclick="ucVote('${id}')"`:"disabled"}>
-        <span class="rk-num">${i+1}</span>${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}</span>${votes[id]?`<span class="tag on">${ic("check",16)}a voté</span>`:""}</button>`).join("")}</div>
-      <div class="hint">Les numéros donnent l'ordre de parole. Touche un nom pour voter : tu peux changer d'avis jusqu'au dernier vote.</div>
+      <div class="uc-votes">${order.map((id,i)=>`<button class="pick${mine.includes(id)?" on":""}" style="--lc:var(--pink)" aria-pressed="${mine.includes(id)}" ${dealt&&inRoom&&id!==u&&(!tie||tie.includes(id))?`onclick="${r.multi?"ucTick":"ucVote"}('${id}')"${mine.includes(id)?` oncontextmenu="${r.multi?`ucTick('${id}')`:"ucVote(null)"};return false"`:""}`:"disabled"}>
+        <span class="rk-num">${i+1}</span>${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}</span>${tie?.includes(id)?`<span class="tag warn">égalité</span>`:""}${ucVoted(r,id)?`<span class="tag on">${ic("check",16)}a voté</span>`:""}</button>`).join("")}</div>
+      ${r.multi&&dealt&&inRoom?`<button class="btn ok" style="margin-top:.8rem" onclick="ucVote('${mine.join()}')" ${!mine.length||votes[u]?"disabled":""}>${ic("check",16)}${votes[u]?"Vote envoyé":mine.length?`Valider mon vote (${mine.length})`:"Choisis tes suspects"}</button>`:""}
+      <div class="hint">Les numéros donnent l'ordre de parole. ${r.multi?"Touche tous tes suspects, puis valide. +1 par imposteur trouvé, -1 par erreur. Un imposteur accusé par moins de la moitié des autres gagne +2.":"Touche un nom pour voter, clic droit pour annuler. Tu peux changer d'avis jusqu'au dernier vote."}</div>
       <div class="row" style="margin-top:.8rem"><b class="num">${n}/${w.length}</b><span class="muted grow">votes</span>${inRoom?`<button class="btn ghost sm" onclick="ucReveal()">Révéler maintenant</button>`:""}</div></div></div>`;
   }
-  const v=fin&&Object.keys(ucHands).length?ucVerdict(ucHands,votes):null;
+  const v=fin&&Object.keys(ucHands).length?ucVerdict(ucHands,votes,r.multi):null;
   if(fin)main=!v?`<div class="empty box">${ic("tophat",32)}Révélation…</div>`:`<div class="uc-verdict box ${v.civilsWin?"g":"r"}">${esc(ucVerdictText(v))}</div>
     <div class="uc-res">${[...new Set(order.map(id=>ucHands[id]))].map(c=>{
-      const who=order.filter(id=>ucHands[id]===c),imp=v.impostors.includes(who[0]);
-      return{imp,h:`<div class="box pad ${imp?"r":"g"}"><span class="tag${imp?" warn":" on"}">${imp?"Imposteur"+(who.length>1?"s":""):"Civils"}</span>${ucFace(cur,c)}
-        ${who.map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}<span class="sub"> · ${v.count[id]||0} vote${v.count[id]>1?"s":""}</span></span><b class="num" style="color:var(--${v.pts[id]?"lime":"text3"})">+${v.pts[id]}</b></div>`).join("")}</div>`};
+      const who=order.filter(id=>ucHands[id]===c),wh=who[0]===v.white,imp=wh?2:+v.impostors.includes(who[0]);
+      return{imp,h:`<div class="box pad ${imp?"r":"g"}"><span class="tag${imp?" warn":" on"}">${wh?"Sans carte":imp?"Imposteur"+(who.length>1?"s":""):"Civils"}</span>${ucFace(cur,c)}${wh?`<p class="dim" style="text-align:center;margin-bottom:.6rem">${c.length>1?`A répondu « ${esc(c.slice(1))} » : ${v.guessed?"bien vu !":"raté !"}`:"N'a rien répondu."}</p>`:""}
+        ${who.map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}</span>${ucVotedFor(id)}<b class="num" style="color:var(--${v.pts[id]>0?"lime":v.pts[id]?"pink":"text3"})">${v.pts[id]<0?"":"+"}${v.pts[id]}</b></div>`).join("")}</div>`};
     }).sort((a,b)=>a.imp-b.imp).map(x=>x.h).join("")}</div>`;
   ucPut("uc-main",main);
 
   if(play){ucPut("uc-room","");return;}
-  const total=id=>(r.players[id].s||0)+(v?.pts[id]||0),sel=ucTheme(r.theme),min=ucMin(mode,sel),miss=min-ids.length;
+  const total=id=>(r.players[id].s||0)+(v?.pts[id]||0),sel=ucTheme(r.theme),min=ucMin(mode,sel,r.white),cat=ucCat||sel?.cat||UC_CATS[0][0],miss=min-ids.length;
   const tile=t=>`<button class="who${(sel?.id||"")===t.id?" on":""}" aria-pressed="${(sel?.id||"")===t.id}" onclick="ucSetTheme('${t.id}')">${ic(t.icon,32)}<span>${esc(t.name)}</span></button>`;
   ucPut("uc-room",`<div class="box mb"><div class="box-h"><h3>Dans la partie (${ids.length})</h3></div><div class="list">
-    ${ids.sort((a,b)=>total(b)-total(a)||r.players[a].t-r.players[b].t).map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell nm">${esc(ucName(id))}${you(id)}</span><b class="num">${total(id)} pt${total(id)>1?"s":""}</b>
+    ${ids.sort((a,b)=>total(b)-total(a)||r.players[a].t-r.players[b].t).map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell nm">${esc(ucName(id))}${you(id)}</span><b class="num">${total(id)} pt${Math.abs(total(id))>1?"s":""}</b>
       ${inRoom&&id!==u?`<button class="ibtn" onclick="ucQuit('${id}')" title="Retirer de la partie" aria-label="Retirer ${esc(ucName(id))} de la partie">${ic("cross",16)}</button>`:""}</div>`).join("")
       ||`<div class="empty">${ic("tophat",32)}Personne pour l'instant. Lance le mouvement !</div>`}</div></div>
     ${!inRoom?"":`<div class="box pad">
-      <div class="flabel">Thème en images</div><div class="who-grid">${tile({id:"",name:"Au hasard",icon:"dice"})}${UC_THEMES.filter(t=>t.kind==="img").map(tile).join("")}</div>
-      <div class="flabel">Thème en clips</div><div class="who-grid">${UC_THEMES.filter(t=>t.kind!=="img").map(tile).join("")}</div>
-      <div class="flabel">Mode</div>${sel&&sel.kind!=="img"?`<p class="dim">Avec les clips, une seule personne a un clip différent.</p>`:seg(UC_MODES.map(m=>m.slice(0,2)),mode,"ucSetMode")+`<div class="hint">${modeInfo[2]}</div>`}
+      <div class="flabel">Thème : ${esc(sel?.name||"au hasard")}</div>${seg(UC_CATS,cat,"ucSetCat")}
+      <div class="who-grid" style="margin-top:.8rem">${tile({id:"",name:"Au hasard",icon:"dice"})}${UC_THEMES.filter(t=>t.cat===cat).map(tile).join("")}</div>
+      <div class="flabel">Mode</div>${sel&&ucClip(sel)?`<p class="dim">Avec les clips, une seule personne a un clip différent.</p>`:seg(UC_MODES.map(m=>m.slice(0,2)),mode,"ucSetMode")+`<div class="hint">${modeInfo[2]}</div>`}
+      <div class="srow"><div><div class="t">Mr. White</div><div class="d">En plus, une personne n'a pas de carte du tout : elle bluffe et tente de deviner celle des autres.</div></div><button class="toggle${r.white?" on":""}" onclick="ucSetWhite()" aria-pressed="${!!r.white}" aria-label="Mr. White"></button></div>
       <div class="mfoot"><button class="btn ok" onclick="ucStart()" ${miss>0||(fin&&!v)?"disabled":""}>${ic("dice",16)}${miss>0?`Encore ${miss} joueur${miss>1?"s":""}`:fin?"Manche suivante":"Lancer la partie"}</button></div></div>`}`);
 }
 
