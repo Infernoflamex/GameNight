@@ -568,6 +568,9 @@ body.calm *{animation:none!important}
 .pal-c input[type=color]{width:42px;height:30px;padding:0;border:0;background:none;cursor:pointer;box-shadow:0 0 0 2px var(--frame)}
 
 /* ── UNDERCOVER ────────────────────────────────────────────────────────────── */
+input.uc-code{width:7.5em}
+.uc-code{text-transform:uppercase;letter-spacing:.2em;font-weight:700;color:var(--yellow)}
+b.uc-code{font-size:1.3rem;user-select:all}
 .uc-mine{padding:1rem;text-align:center;margin-bottom:1.5rem}
 .uc-mine .btn{margin-top:.9rem}
 .uc-back{width:100%;min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9rem;border:0;cursor:pointer;

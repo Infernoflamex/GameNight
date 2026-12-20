@@ -82,4 +82,11 @@ for(const n of[3,4,5,6,8,12]){
   for(let i=0;i<N;i++){const h=ucDeal(uids(n),t,"hasard"),imp=ucImpostors(h);sum+=uids(n).slice(1).reduce((s,x)=>s+(imp.includes(x)?1:-1),0);}
   assert(sum/N<0.1,n+" players: accusing everyone earns "+sum/N);
 }
+// Rooms: I see the one I am in, and nothing of it once I leave. Abandoned rooms are not listed.
+const rooms=new Function("authUser","ucNext","const pageVer={},curTab='';"+app.match(/^const UC_STALE[\s\S]*?(?=^const ucPlayer)/m)[0]+app.match(/^const ucAt[\s\S]*?(?=^\/\/ Loads my card)/m)[0]+"return v=>{ucOnRooms(v);return{id:ucId,room:ucRoom,open:ucOpenRooms().map(([id])=>id)}}")({uid:"a"},ucNext);
+const now=Date.now(),p=t=>({s:0,t}),list={x:{name:"Zoo",players:{a:p(now),b:p(now)}},y:{name:"Été",players:{c:p(now)}},old:{name:"Vieux",players:{a:p(now-7*3600e3)}},empty:{name:"Vide"}};
+assert.deepEqual([rooms(list).id,rooms(list).open],["x",["y","x"]]);
+delete list.x.players.a;
+assert.deepEqual([rooms(list).id,rooms(list).room],[null,{}]);
+assert.deepEqual(rooms(null).open,[]);
 console.log("undercover: ok");

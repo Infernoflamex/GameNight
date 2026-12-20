@@ -3,7 +3,7 @@
    GAME NIGHT — app logic
    Data lives in Firebase Realtime Database under /gamenight:
      { players:[], customs:[], feed:[], gameImages:{} }
-   The Undercover tab keeps its live room apart, under /undercover (see the UNDERCOVER section).
+   The Web Apps tab keeps its live rooms apart, under /undercover (see the WEB APPS section).
    Player objects may also carry `pw` ({s,h} PBKDF2 hash) and `wishes` ({gameId:1|2|3}).
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -322,7 +322,7 @@ function initFirebase(){
       setSync("ok","En ligne");
     },err=>{console.error("Firebase read error:",err);setSync("err","Erreur Firebase");});
     ucRef=rootRef.child("undercover");
-    ucRef.child("room").on("value",s=>ucOnRoom(s.val()),err=>console.error("Undercover read error:",err));
+    ucRef.child("rooms").on("value",s=>ucOnRooms(s.val()),err=>console.error("Undercover read error:",err));
   }catch(e){console.error("Firebase init error:",e);setSync("err","Erreur");rAll();}
 }
 function onData(){
@@ -335,11 +335,11 @@ function onData(){
 }
 
 // ── AUTH (Firebase Authentication) ───────────────────────────────────────────
-let authUser=null,adminFlag=false;
+let authUser=null,adminFlag=false,authReady=false;
 async function onAuth(u){
   authUser=u||null;adminFlag=false;
   if(u){try{adminFlag=(await rootRef.child("gamenight_admins/"+u.uid).once("value")).val()===true;}catch(e){adminFlag=false;}}
-  renderAcct();if(loaded)rAll();
+  authReady=true;renderAcct();if(loaded)rAll();
 }
 function me(){if(!authUser)return null;const p=players.find(x=>x.uid===authUser.uid);return p?p.id:null;}
 function meP(){const id=me();return id?players.find(p=>p.id===id):null;}
@@ -655,13 +655,13 @@ function rpp(cid,list){
 }
 
 // ── NAV ──────────────────────────────────────────────────────────────────────
-const TABS=["accueil","classement","jeux","envies","historique","stats","joueurs","undercover"];
+const TABS=["accueil","classement","jeux","envies","historique","stats","joueurs","apps"];
 let curTab="accueil";
 function go(id){
   if(!TABS.includes(id))id="accueil";
   if(curTab==="envies"&&id!=="envies"&&envNew.size){envNew.clear();pageVer.envies=-1;} // tags last one visit
   if(id==="envies"&&markEnviesSeen())pageVer.envies=-1;
-  if(curTab==="undercover"&&id!=="undercover"){$("pg-undercover").innerHTML="";ucOpen=false;pageVer.undercover=-1;} // stops any clip still playing
+  if(curTab==="apps"&&id!=="apps"){$("pg-apps").innerHTML="";ucOpen=false;pageVer.apps=-1;} // stops any clip still playing
   curTab=id;
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.id==="pg-"+id));
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.dataset.tab===id));
@@ -675,7 +675,7 @@ let dataVer=0;const pageVer={};
 function render(id,force){
   if(!force&&pageVer[id]===dataVer)return false;
   pageVer[id]=dataVer;
-  ({accueil:rAccueil,classement:rClass,jeux:rJeux,envies:rEnvies,historique:rHisto,stats:rStats,joueurs:rJoueurs,undercover:rUndercover})[id]?.();
+  ({accueil:rAccueil,classement:rClass,jeux:rJeux,envies:rEnvies,historique:rHisto,stats:rStats,joueurs:rJoueurs,apps:rApps})[id]?.();
   return true;
 }
 function rAll(){dataVer++;syncImageCss();render(curTab,true);bgaRefreshLinks();}
@@ -1948,12 +1948,10 @@ function bgaBookmarklet(){
     `reply({ok:1,data:j});}catch(err){reply({ok:0,error:String(err&&err.message||err)});}});})();`;
   return "javascript:"+encodeURIComponent(src);
 }
-function bgaCopy(){
-  const t=bgaBookmarklet();
-  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
-    .then(()=>toast("Code copié : colle-le comme adresse d'un nouveau favori","ok","check"))
-    .catch(()=>window.prompt("Copie ce code et colle-le comme adresse d'un nouveau favori :",t));
+function copyText(t,done,manual){
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast(done,"ok","check")).catch(()=>window.prompt(manual,t));
 }
+function bgaCopy(){copyText(bgaBookmarklet(),"Code copié : colle-le comme adresse d'un nouveau favori","Copie ce code et colle-le comme adresse d'un nouveau favori :");}
 
 // Messaging with the bookmarklet (it lives in the BGA tab that opened us)
 window.addEventListener("message",e=>{
@@ -2211,64 +2209,97 @@ function bgaImport(){
   dbw(()=>dbRef.update(writes),[`${n} partie${n>1?"s":""} importée${n>1?"s":""} depuis BGA !`,"trophy"]);
 }
 
-// ── UNDERCOVER ───────────────────────────────────────────────────────────────
-// One shared room: undercover/room is public, undercover/hands/<uid> holds each player's card, which the
-// database rules only let its owner read until the reveal. Card themes and round rules are in undercover.js.
+// ── WEB APPS ─────────────────────────────────────────────────────────────────
+// The tab shows the room you are in, or the games and the open rooms. Undercover is the only game so far.
+// undercover/rooms/<code> is public, undercover/hands/<code>/<uid> holds each player's card, which the database rules
+// only let its owner read until the reveal. Card themes and round rules are in undercover.js.
+// A room is deleted when its last player leaves. Its link is #apps-<code>.
+const UC_CODE="BCDFGHJKLMNPQRSTVWXZ"; // no vowels: no accidental words
 const UC_STALE=6*3600e3; // a room nobody touched for 6 h counts as empty
-let ucRef=null,ucRoom={},ucHands={},ucSig="",ucOpen=false,ucCat=null,ucSuspects=null;
-function ucLive(r){const p=Object.values(r?.players||{});return p.length&&Date.now()-Math.max(r.round||0,...p.map(x=>x.t||0))<UC_STALE?r:{};}
+let ucRef=null,ucRooms=null,ucId=null,ucRoom={},ucHands={},ucSig="",ucOpen=false,ucCat=null,ucSuspects=null,ucWant=null;
+function ucLive(r){const p=Object.values(r.players||{});return p.length>0&&Date.now()-Math.max(r.round||0,...p.map(x=>x.t||0))<UC_STALE;}
 const ucUid=()=>authUser?.uid;
 const ucPlayer=uid=>players.find(p=>p.uid===uid);
 const ucName=uid=>ucPlayer(uid)?.name||"Admin";
 const ucTheme=id=>UC_THEMES.find(t=>t.id===id);
-function ucOnRoom(v){
-  ucRoom=ucLive(v);
-  if(ucRoom.players?.[ucUid()]&&ucNext(ucRoom))ucRef.child("room").transaction(r=>(r&&ucNext(r))||undefined,undefined,false).catch(console.error);
-  pageVer.undercover=-1;if(curTab==="undercover")render("undercover");
+const ucAt=path=>ucRef.child(`rooms/${ucId}${path||""}`);
+const ucOpenRooms=()=>Object.entries(ucRooms||{}).filter(([,r])=>ucLive(r)).sort(([,a],[,b])=>a.name.localeCompare(b.name,"fr"));
+// The room I am in, if any
+function ucFind(){[ucId,ucRoom]=ucOpenRooms().find(([,r])=>r.players[ucUid()])||[null,{}];return ucId;}
+function ucOnRooms(v){
+  ucRooms=v||{};
+  if(ucFind()&&ucNext(ucRoom))ucAt().transaction(r=>(r&&ucNext(r))||undefined,undefined,false).catch(console.error);
+  pageVer.apps=-1;if(curTab==="apps")render("apps");
 }
 // Loads my card, or everyone's once revealed
 function ucLoad(){
-  const u=ucUid(),fin=ucRoom.phase==="fin",sig=[ucRoom.round,fin,u].join();
+  const u=ucUid(),fin=ucRoom.phase==="fin",sig=[ucId,ucRoom.round,fin,u].join();
   if(sig===ucSig)return;
   ucSig=sig;ucHands={};ucOpen=false;ucSuspects=null;
   if(!ucRoom.round||(!fin&&!u))return;
-  ucRef.child(fin?"hands":"hands/"+u).once("value").then(s=>{
+  ucRef.child(`hands/${ucId}${fin?"":"/"+u}`).once("value").then(s=>{
     if(sig!==ucSig)return;
     ucHands=fin?s.val()||{}:{[u]:s.val()};
-    if(curTab==="undercover")rUndercover();
+    if(curTab==="apps")rApps();
   }).catch(e=>{console.error(e);if(sig===ucSig)ucSig="";});
 }
-function ucJoin(){
+// One room at a time: signing in can reveal that I am already in one
+function ucEnter(then,id){
   requireLogin("Connecte-toi pour jouer à Undercover.",()=>{
-    const u=ucUid();
-    dbw(()=>ucRef.child("room").transaction(v=>{
-      const r=ucLive(v);
-      return{...r,players:{...r.players,[u]:{s:r.players?.[u]?.s||0,t:Date.now()}}};
-    }));
+    if(!ucFind())then();else if(ucId!==id)toast(`Tu es déjà dans la salle « ${ucRoom.name} »`,"warn");
   });
 }
-function ucQuit(uid){dbw(()=>ucRef.child("room/players/"+uid).remove());}
-function ucSetTheme(v){dbw(()=>ucRef.child("room/theme").set(v));}
-function ucSetMode(v){dbw(()=>ucRef.child("room/mode").set(v));}
-function ucSetWhite(){dbw(()=>ucRef.child("room/white").set(!ucRoom.white));}
-function ucSetCat(v){ucCat=v;rUndercover();}
-function ucGuess(el){ucHands[ucUid()]="?"+el.value;dbw(()=>ucRef.child("hands/"+ucUid()).set("?"+el.value));} // saved as typed: the reveal can come any time
+function ucNew(){
+  ucEnter(()=>{
+    const i=$("room-name");i.value="";i.placeholder="Chez "+ucName(ucUid());
+    openM("roomModal");setTimeout(()=>i.focus(),80);
+  });
+}
+function ucCreate(){
+  const i=$("room-name"),w={};let id;
+  do id=Array.from({length:4},()=>pick(UC_CODE)).join("");while(ucRooms[id]);
+  Object.keys(ucRooms).filter(x=>!ucLive(ucRooms[x])).forEach(x=>{w["rooms/"+x]=w["hands/"+x]=null;}); // clears out abandoned rooms
+  w["rooms/"+id]={name:i.value.trim()||i.placeholder,players:{[ucUid()]:{s:0,t:Date.now()}}};
+  cm("roomModal");dbw(()=>ucRef.update(w));
+}
+function ucJoin(code){
+  const id=code.trim().toUpperCase().slice(-4); // the last 4 letters: pasting the whole link works too
+  if(!ucOpenRooms().some(([x])=>x===id)){toast("Aucune salle ouverte avec ce code","warn","search");return;}
+  ucEnter(()=>dbw(()=>ucRef.child("rooms/"+id).transaction(r=>r&&{...r,players:{...r.players,[ucUid()]:{s:0,t:Date.now()}}})),id);
+}
+const ucLink=()=>/^#apps-([a-z]{4})$/i.exec(location.hash)?.[1];
+function ucCopy(){copyText(location.origin+location.pathname+"#apps-"+ucId,"Lien copié : envoie-le aux autres","Copie ce lien :");}
+// A room link opened in a tab where the site is already running
+window.addEventListener("hashchange",()=>{const id=ucLink();if(id){ucWant=id;pageVer.apps=-1;go("apps");}});
+function ucQuit(uid){
+  const hands=ucRef.child("hands/"+ucId);
+  dbw(async()=>{
+    const{snapshot}=await ucAt().transaction(r=>{if(r?.players)delete r.players[uid];return r?.players&&Object.keys(r.players).length?r:null;});
+    if(!snapshot.exists())await hands.remove();
+  });
+}
+function ucSetTheme(v){dbw(()=>ucAt("/theme").set(v));}
+function ucSetMode(v){dbw(()=>ucAt("/mode").set(v));}
+function ucSetWhite(){dbw(()=>ucAt("/white").set(!ucRoom.white));}
+function ucSetCat(v){ucCat=v;rApps();}
+function ucGuess(el){ucHands[ucUid()]="?"+el.value;dbw(()=>ucRef.child(`hands/${ucId}/${ucUid()}`).set("?"+el.value));} // saved as typed: the reveal can come any time
 function ucStart(){
   const r=ucRoom,ids=Object.keys(r.players||{}),mode=r.mode||"1",t=ucTheme(r.theme)||pick(UC_THEMES.filter(x=>!ucClip(x)));
   if(ids.length<ucMin(mode,t,r.white))return;
   const hands=ucDeal(ids,t,mode,r.white);
-  const w={"room/phase":"play","room/round":Date.now(),"room/cur":t.id,"room/order":ucOrder(hands),"room/votes":null,"room/tie":null,"room/multi":(mode==="hasard"&&!ucClip(t))||null,hands};
-  if(r.phase==="fin"){const{pts}=ucVerdict(ucHands,r.votes,r.multi);ids.forEach(u=>{w[`room/players/${u}/s`]=(r.players[u].s||0)+(pts[u]||0);});}
+  const w={["hands/"+ucId]:hands},set=(k,v)=>{w[`rooms/${ucId}/${k}`]=v;};
+  set("phase","play");set("round",Date.now());set("cur",t.id);set("order",ucOrder(hands));set("votes",null);set("tie",null);set("multi",(mode==="hasard"&&!ucClip(t))||null);
+  if(r.phase==="fin"){const{pts}=ucVerdict(ucHands,r.votes,r.multi);ids.forEach(u=>set(`players/${u}/s`,(r.players[u].s||0)+(pts[u]||0)));}
   dbw(()=>ucRef.update(w)); // one write: the cards and the new round land together
 }
-function ucVote(v){dbw(()=>ucRef.child("room/votes/"+ucUid()).set(v));}
+function ucVote(v){dbw(()=>ucAt("/votes/"+ucUid()).set(v));}
 // Several suspects: ticked here first, sent together by the button. Changing them takes the sent vote back, so the round waits.
 const ucTicked=()=>arr(ucRoom.order).filter(id=>(ucSuspects||ucPicks(ucRoom.votes?.[ucUid()])).includes(id));
-function ucTick(id){const t=ucTicked();ucSuspects=t.includes(id)?t.filter(x=>x!==id):[...t,id];if(ucRoom.votes?.[ucUid()])ucVote(null);rUndercover();}
+function ucTick(id){const t=ucTicked();ucSuspects=t.includes(id)?t.filter(x=>x!==id):[...t,id];if(ucRoom.votes?.[ucUid()])ucVote(null);rApps();}
 // Not applied locally first: the other cards only become readable once the server has the new phase
-function ucEnd(){return ucRef.child("room/phase").transaction(p=>p==="play"?"fin":undefined,undefined,false);}
+function ucEnd(){return ucAt("/phase").transaction(p=>p==="play"?"fin":undefined,undefined,false);}
 async function ucReveal(){if(await askConfirm("Révéler toutes les cartes sans attendre les derniers votes ?","Révéler"))dbw(ucEnd);}
-function ucFlip(){ucOpen=!ucOpen;rUndercover();}
+function ucFlip(){ucOpen=!ucOpen;rApps();}
 
 function ucFace(t,name){
   if(!name)return`<div class="uc-face muted">Chargement…</div>`;
@@ -2305,15 +2336,38 @@ function ucVerdictText(v){
 }
 // Each block is only redrawn when its own content changed, so a vote never restarts the clip being watched
 function ucPut(id,html){const el=$(id);if(el.ucHtml!==html){el.ucHtml=html;el.innerHTML=html;}}
+function rApps(){
+  if(!loaded||!ucRooms)return;
+  ucFind();ucLoad();
+  if(!$("uc-head"))$("pg-apps").innerHTML=`<div id="uc-head"></div><div id="uc-duo"><div id="uc-card"></div><div id="uc-main"></div></div><div id="uc-room"></div>`;
+  if(ucId)rUndercover();else rLobby();
+  if(ucWant&&authReady){const id=ucWant;ucWant=null;history.replaceState(null,"","#apps");ucJoin(id);}
+}
+function rLobby(){
+  ucPut("uc-head",`<div class="page-head"><h2 class="ptitle">${ic("blocks",32)}Web Apps</h2></div>
+    <p class="lead">Des petits jeux à lancer entre nous, chacun sur son écran. Choisis un jeu, crée ta salle, puis envoie le lien ou le code aux autres.</p>`);
+  $("uc-duo").className="";ucPut("uc-card","");
+  ucPut("uc-main",`<div class="box mb"><div class="box-h"><h3>Choisis un jeu</h3></div><div class="list">
+      <div class="lrow" style="flex-wrap:wrap">${ic("tophat",32)}<div class="grow" style="flex-basis:200px"><div class="nm">Undercover</div><div class="sub">Trouve l'imposteur qui n'a pas la même carte. 3 joueurs minimum.</div></div>
+        <button class="btn ok" onclick="ucNew()">Créer une salle</button></div></div></div>
+    <form class="box pad mb row" onsubmit="event.preventDefault();ucJoin($('uc-code').value)">
+      <label class="flabel" for="uc-code" style="margin:0">Tu as un code ?</label>
+      <input type="text" id="uc-code" class="uc-code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KRZT"/>
+      <button class="btn">Rejoindre</button></form>`);
+  ucPut("uc-room",`<div class="box"><div class="box-h"><h3>Salles ouvertes</h3></div><div class="list">${ucOpenRooms().map(([id,x])=>{
+    const p=Object.keys(x.players);
+    return`<div class="lrow"><div class="grow"><div class="nm">${esc(x.name)}</div><div class="sub">Undercover · ${p.length} joueur${p.length>1?"s":""} · ${x.phase==="play"?"manche en cours":"en attente"}</div>
+      <span class="avs" style="margin-top:.4rem" role="img" aria-label="${esc(p.map(ucName).join(", "))}">${p.map(i=>avatar(ucPlayer(i),32)).join("")}</span></div>
+      <button class="btn ok sm" onclick="ucJoin('${id}')" aria-label="Rejoindre ${esc(x.name)}">Rejoindre</button></div>`;
+  }).join("")||`<div class="empty">${ic("tophat",32)}Aucune salle ouverte. Crée la première !</div>`}</div></div>`);
+}
 function rUndercover(){
-  if(!loaded)return;
-  ucLoad();
   const r=ucRoom,u=ucUid(),ids=Object.keys(r.players||{}),order=arr(r.order),votes=r.votes||{},cur=ucTheme(r.cur),mode=r.mode||"1",modeInfo=UC_MODES.find(m=>m[0]===mode)||UC_MODES[0];
-  const inRoom=!!(u&&r.players?.[u]),play=r.phase==="play",fin=r.phase==="fin",dealt=play&&order.includes(u);
+  const play=r.phase==="play",fin=r.phase==="fin",dealt=play&&order.includes(u);
   const you=id=>id===u?`<span class="pcard-me">TOI</span>`:"";
-  if(!$("uc-head"))$("pg-undercover").innerHTML=`<div id="uc-head"></div><div id="uc-duo"><div id="uc-card"></div><div id="uc-main"></div></div><div id="uc-room"></div>`;
-  ucPut("uc-head",`<div class="page-head"><h2 class="ptitle">${ic("tophat",32)}Undercover</h2>
-    ${inRoom?`<button class="btn ghost" onclick="ucQuit('${u}')">${ic("logout",16)}Quitter</button>`:`<button class="btn ok" onclick="ucJoin()">${ic("plus",16)}Rejoindre</button>`}</div>
+  ucPut("uc-head",`<div class="page-head"><h2 class="ptitle">${ic("tophat",32)}Undercover <small>${esc(r.name)}</small></h2>
+    <button class="btn ghost" onclick="ucQuit('${u}')">${ic("logout",16)}Quitter la salle</button></div>
+    <div class="row mb"><span class="muted">Code de la salle</span><b class="uc-code">${ucId}</b><button class="btn sm" onclick="ucCopy()">Copier le lien</button></div>
     <p class="lead">Tout le monde reçoit la même carte, sauf l'imposteur… et personne ne sait s'il l'est ! Chacun donne un indice à voix haute, puis on vote.</p>`);
   $("uc-duo").className=dealt?"grid2":"";
   const white=ucIsWhite(ucHands[u]);
@@ -2332,12 +2386,12 @@ function rUndercover(){
       ${tie?`<p class="dim" style="margin-bottom:.8rem">Cette fois, choisis seulement entre ${new Intl.ListFormat("fr").format(tie.map(id=>`<b>${esc(ucName(id))}</b>`))}.</p>`:""}
       <div class="row" style="margin-bottom:.8rem"><span class="tag on">${esc(cur?.name||"?")}</span><span class="tag">${clip?"1 imposteur":mode==="hasard"?"Imposteurs : mystère":modeInfo[1]}</span>${r.white?`<span class="tag">+ Mr. White</span>`:""}</div>
       ${clip?"":`<p class="dim" style="margin-bottom:.8rem">${modeInfo[2]}</p>`}
-      ${dealt?"":`<p class="dim" style="margin-bottom:.8rem">Manche en cours : ${inRoom?"tu joues à la prochaine.":"rejoins-nous pour la prochaine !"}</p>`}
-      <div class="uc-votes">${order.map((id,i)=>`<button class="pick${mine.includes(id)?" on":""}" style="--lc:var(--pink)" aria-pressed="${mine.includes(id)}" ${dealt&&inRoom&&id!==u&&(!tie||tie.includes(id))?`onclick="${r.multi?"ucTick":"ucVote"}('${id}')"${mine.includes(id)?` oncontextmenu="${r.multi?`ucTick('${id}')`:"ucVote(null)"};return false"`:""}`:"disabled"}>
+      ${dealt?"":`<p class="dim" style="margin-bottom:.8rem">Manche en cours : tu joues à la prochaine.</p>`}
+      <div class="uc-votes">${order.map((id,i)=>`<button class="pick${mine.includes(id)?" on":""}" style="--lc:var(--pink)" aria-pressed="${mine.includes(id)}" ${dealt&&id!==u&&(!tie||tie.includes(id))?`onclick="${r.multi?"ucTick":"ucVote"}('${id}')"${mine.includes(id)?` oncontextmenu="${r.multi?`ucTick('${id}')`:"ucVote(null)"};return false"`:""}`:"disabled"}>
         <span class="rk-num">${i+1}</span>${avatar(ucPlayer(id),32)}<span class="grow ell">${esc(ucName(id))}${you(id)}</span>${tie?.includes(id)?`<span class="tag warn">égalité</span>`:""}${ucVoted(r,id)?`<span class="tag on">${ic("check",16)}a voté</span>`:""}</button>`).join("")}</div>
-      ${r.multi&&dealt&&inRoom?`<button class="btn ok" style="margin-top:.8rem" onclick="ucVote('${mine.join()}')" ${!mine.length||votes[u]?"disabled":""}>${ic("check",16)}${votes[u]?"Vote envoyé":mine.length?`Valider mon vote (${mine.length})`:"Choisis tes suspects"}</button>`:""}
+      ${r.multi&&dealt?`<button class="btn ok" style="margin-top:.8rem" onclick="ucVote('${mine.join()}')" ${!mine.length||votes[u]?"disabled":""}>${ic("check",16)}${votes[u]?"Vote envoyé":mine.length?`Valider mon vote (${mine.length})`:"Choisis tes suspects"}</button>`:""}
       <div class="hint">Les numéros donnent l'ordre de parole. ${r.multi?"Touche tous tes suspects, puis valide. +1 par imposteur trouvé, -1 par erreur. Un imposteur accusé par moins de la moitié des autres gagne +2.":"Touche un nom pour voter, clic droit pour annuler. Tu peux changer d'avis jusqu'au dernier vote."}</div>
-      <div class="row" style="margin-top:.8rem"><b class="num">${n}/${w.length}</b><span class="muted grow">votes</span>${inRoom?`<button class="btn ghost sm" onclick="ucReveal()">Révéler maintenant</button>`:""}</div></div></div>`;
+      <div class="row" style="margin-top:.8rem"><b class="num">${n}/${w.length}</b><span class="muted grow">votes</span><button class="btn ghost sm" onclick="ucReveal()">Révéler maintenant</button></div></div></div>`;
   }
   const v=fin&&Object.keys(ucHands).length?ucVerdict(ucHands,votes,r.multi):null;
   if(fin)main=!v?`<div class="empty box">${ic("tophat",32)}Révélation…</div>`:`<div class="uc-verdict box ${v.civilsWin?"g":"r"}">${esc(ucVerdictText(v))}</div>
@@ -2351,16 +2405,15 @@ function rUndercover(){
   if(play){ucPut("uc-room","");return;}
   const total=id=>(r.players[id].s||0)+(v?.pts[id]||0),sel=ucTheme(r.theme),min=ucMin(mode,sel,r.white),cat=ucCat||sel?.cat||UC_CATS[0][0],miss=min-ids.length;
   const tile=t=>`<button class="who${(sel?.id||"")===t.id?" on":""}" aria-pressed="${(sel?.id||"")===t.id}" onclick="ucSetTheme('${t.id}')">${ic(t.icon,32)}<span>${esc(t.name)}</span></button>`;
-  ucPut("uc-room",`<div class="box mb"><div class="box-h"><h3>Dans la partie (${ids.length})</h3></div><div class="list">
+  ucPut("uc-room",`<div class="box mb"><div class="box-h"><h3>Dans la salle (${ids.length})</h3></div><div class="list">
     ${ids.sort((a,b)=>total(b)-total(a)||r.players[a].t-r.players[b].t).map(id=>`<div class="lrow">${avatar(ucPlayer(id),32)}<span class="grow ell nm">${esc(ucName(id))}${you(id)}</span><b class="num">${total(id)} pt${Math.abs(total(id))>1?"s":""}</b>
-      ${inRoom&&id!==u?`<button class="ibtn" onclick="ucQuit('${id}')" title="Retirer de la partie" aria-label="Retirer ${esc(ucName(id))} de la partie">${ic("cross",16)}</button>`:""}</div>`).join("")
-      ||`<div class="empty">${ic("tophat",32)}Personne pour l'instant. Lance le mouvement !</div>`}</div></div>
-    ${!inRoom?"":`<div class="box pad">
+      ${id!==u?`<button class="ibtn" onclick="ucQuit('${id}')" title="Retirer de la salle" aria-label="Retirer ${esc(ucName(id))} de la salle">${ic("cross",16)}</button>`:""}</div>`).join("")}</div></div>
+    <div class="box pad">
       <div class="flabel">Thème : ${esc(sel?.name||"au hasard")}</div>${seg(UC_CATS,cat,"ucSetCat")}
       <div class="who-grid" style="margin-top:.8rem">${tile({id:"",name:"Au hasard",icon:"dice"})}${UC_THEMES.filter(t=>t.cat===cat).map(tile).join("")}</div>
       <div class="flabel">Mode</div>${sel&&ucClip(sel)?`<p class="dim">Avec les clips, une seule personne a un clip différent.</p>`:seg(UC_MODES.map(m=>m.slice(0,2)),mode,"ucSetMode")+`<div class="hint">${modeInfo[2]}</div>`}
       <div class="srow"><div><div class="t">Mr. White</div><div class="d">En plus, une personne n'a pas de carte du tout : elle bluffe et tente de deviner celle des autres.</div></div><button class="toggle${r.white?" on":""}" onclick="ucSetWhite()" aria-pressed="${!!r.white}" aria-label="Mr. White"></button></div>
-      <div class="mfoot"><button class="btn ok" onclick="ucStart()" ${miss>0||(fin&&!v)?"disabled":""}>${ic("dice",16)}${miss>0?`Encore ${miss} joueur${miss>1?"s":""}`:fin?"Manche suivante":"Lancer la partie"}</button></div></div>`}`);
+      <div class="mfoot"><button class="btn ok" onclick="ucStart()" ${miss>0||(fin&&!v)?"disabled":""}>${ic("dice",16)}${miss>0?`Encore ${miss} joueur${miss>1?"s":""}`:fin?"Manche suivante":"Lancer la partie"}</button></div></div>`);
 }
 
 // ── NEW VERSION ──────────────────────────────────────────────────────────────
@@ -2384,7 +2437,8 @@ setInterval(checkVersion,60e3);
   loadSettings();loadSeen();renderAcct();
   const start=(location.hash||"").slice(1);
   bgaBridge=start==="bga"; // opened by the BGA bookmarklet
-  curTab=TABS.includes(start)?start:bgaBridge?"historique":"accueil";
+  ucWant=ucLink();
+  curTab=TABS.includes(start)?start:bgaBridge?"historique":ucWant||start==="undercover"?"apps":"accueil"; // #undercover: the tab's former name
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.id==="pg-"+curTab));
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.dataset.tab===curTab));
   $("pg-"+curTab).innerHTML=`<div class="empty">${ic("dice",48)}<span>Mise en place de la table…</span></div>`;
