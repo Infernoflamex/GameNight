@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700&family=Pixelify+Sans:wght@400;500;600;700&family=Press+Start+2P&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="assets/style.css?v=20261220c"/>
+<link rel="stylesheet" href="assets/style.css?v=20261220d"/>
 </head>
 <body>
 <div id="bg-layer"></div>
@@ -38,7 +38,7 @@
       <button class="tab" data-tab="historique"><span data-ic="scroll" data-s="16"></span>Historique</button>
       <button class="tab" data-tab="stats"><span data-ic="chart" data-s="16"></span>Stats</button>
       <button class="tab" data-tab="joueurs"><span data-ic="players" data-s="16"></span>Joueurs</button>
-      <button class="tab" data-tab="undercover"><span data-ic="tophat" data-s="16"></span>Undercover</button>
+      <button class="tab" data-tab="apps"><span data-ic="blocks" data-s="16"></span>Web Apps</button>
     </nav>
     <div id="acct-menu" class="menu box"></div>
   </div>
@@ -52,7 +52,7 @@
   <section id="pg-historique" class="page"></section>
   <section id="pg-stats" class="page"></section>
   <section id="pg-joueurs" class="page"></section>
-  <section id="pg-undercover" class="page"></section>
+  <section id="pg-apps" class="page"></section>
 </main>
 <footer id="foot"><span data-ic="meeple" data-s="16"></span> Fait main, entre deux parties. <span data-ic="dice" data-s="16"></span></footer>
 
@@ -307,6 +307,17 @@
  </div>
 </div>
 
+<!-- NEW ROOM (Web Apps) -->
+<div id="roomModal" class="ov" data-close>
+ <div class="modal box">
+  <div class="mhead"><span data-ic="tophat" data-s="16"></span><span class="mtitle">Nouvelle salle Undercover</span><button class="ibtn" onclick="cm('roomModal')" aria-label="Fermer"><span data-ic="cross" data-s="16"></span></button></div>
+  <form onsubmit="event.preventDefault();ucCreate()">
+    <div class="field"><label class="flabel" for="room-name">Nom de la salle</label><input type="text" id="room-name" maxlength="40" autocomplete="off"/><div class="hint">Tu auras ensuite un code et un lien à envoyer aux autres.</div></div>
+    <div class="mfoot"><button type="button" class="btn ghost" onclick="cm('roomModal')">Annuler</button><button type="submit" class="btn ok"><span data-ic="check" data-s="16"></span>Créer la salle</button></div>
+  </form>
+ </div>
+</div>
+
 <!-- CONFIRM -->
 <div id="confirmModal" class="ov">
  <div class="modal box r" style="max-width:420px">
@@ -329,8 +340,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-database-compat.js"></script>
-<script src="assets/icons.js?v=20261220c"></script>
-<script src="assets/undercover.js?v=20261220c"></script>
-<script src="assets/app.js?v=20261220c"></script>
+<script src="assets/icons.js?v=20261220d"></script>
+<script src="assets/undercover.js?v=20261220d"></script>
+<script src="assets/app.js?v=20261220d"></script>
 </body>
 </html>
