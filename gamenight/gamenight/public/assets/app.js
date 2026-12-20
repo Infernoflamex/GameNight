@@ -2363,6 +2363,19 @@ function rUndercover(){
       <div class="mfoot"><button class="btn ok" onclick="ucStart()" ${miss>0||(fin&&!v)?"disabled":""}>${ic("dice",16)}${miss>0?`Encore ${miss} joueur${miss>1?"s":""}`:fin?"Manche suivante":"Lancer la partie"}</button></div></div>`}`);
 }
 
+// ── NEW VERSION ──────────────────────────────────────────────────────────────
+// A page left open keeps running the old code: compare its version with the one online, and offer to refresh
+const appVersion=s=>/assets\/app\.js\?v=(\w+)/.exec(s)?.[1],MY_VERSION=appVersion(document.currentScript.src);
+async function checkVersion(){
+  if(document.hidden||$("updModal").classList.contains("open"))return;
+  try{
+    const r=await fetch("/",{cache:"no-store"}),v=r.ok&&appVersion(await r.text());
+    if(v&&v!==MY_VERSION)openM("updModal");
+  }catch(e){} // offline: the next check will do
+}
+document.addEventListener("visibilitychange",checkVersion);
+setInterval(checkVersion,60e3);
+
 // ── BOOT ─────────────────────────────────────────────────────────────────────
 (function boot(){
   $("favicon").href=PX.uri("dice");
